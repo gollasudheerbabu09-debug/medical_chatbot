@@ -1,6 +1,6 @@
 # 🩺 MedAI — Medical QA with Qwen2.5 + QLoRA + RAG (FAISS)
 
-A medical question-answering assistant built by fine-tuning **Qwen2.5-1.5B-Instruct** with **QLoRA** on the
+A medical question-answering assistant built by fine-tuning **Qwen2.5-7B-Instruct** with **QLoRA** on the
 **MedQuAD** dataset and grounding answers with **retrieval-augmented generation** (sentence embeddings + FAISS),
 with a **Gradio** chat interface.
 
@@ -20,7 +20,7 @@ https://github.com/user-attachments/assets/7c1e06ef-ef44-4779-97ed-3646f746ec07
 ## Architecture
 ```
 TRAINING   MedQuAD (16,359 QA pairs after cleaning) -> Qwen chat template -> train/val/test (80/10/10)
-           -> Qwen tokenizer -> 4-bit NF4 frozen Qwen2.5-1.5B + LoRA (r=16, attention + MLP, 1.2% trainable)
+           -> Qwen tokenizer -> 4-bit NF4 frozen Qwen2.5-7B + LoRA (r=16, attention + MLP, 1.2% trainable)
            -> cross-entropy on answer tokens only -> backprop -> paged 8-bit AdamW -> LoRA adapter
 
 RAG INDEX  train-split answers -> 180-word chunks (40 overlap) -> BAAI/bge-small-en-v1.5
@@ -74,8 +74,8 @@ The Gradio app runs on any GPU notebook (e.g. Kaggle T4):
 %cd Medical_ChatBot_002/space
 !sed -i 's/torch.bfloat16 if use_gpu/torch.float16 if use_gpu/' app.py
 import os
-os.environ["BASE_MODEL"] = "Qwen/Qwen2.5-1.5B-Instruct"
-os.environ["ADAPTER_ID"] = "Sudheer2002/qwen2.5-1.5b-medquad-qlora"
+os.environ["BASE_MODEL"] = "Qwen/Qwen2.5-7B-Instruct"
+os.environ["ADAPTER_ID"] = "Sudheer2002/qwen2.5-7b-medquad-qlora"
 import app
 app.demo.queue().launch(share=True)
 ```
