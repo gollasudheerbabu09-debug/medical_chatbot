@@ -43,8 +43,8 @@ Generation quality on 50 held-out test questions:
 | Model | ROUGE-L | BERTScore-F1 |
 |---|---|---|
 | Qwen2.5-1.5B-Instruct (base) | 0.140 | 0.773 |
-| + QLoRA fine-tuning | 0.240 | **0.807** |
-| + QLoRA + RAG | **0.263** | 0.800 |
+| + QLoRA fine-tuning | 0.240 | 0.807 |
+| + QLoRA + RAG | **0.363** | **0.850** |
 
 
 <img width="613" height="393" alt="loss_curve" src="https://github.com/user-attachments/assets/b26ba4ff-df4f-4091-bf0e-1570b4d76de7" />
