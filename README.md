@@ -51,8 +51,8 @@ Generation quality on 50 held-out test questions:
 
 
 **Takeaways**
-- QLoRA fine-tuning improved ROUGE-L by ~71% over the base model (0.140 → 0.240) and BERTScore-F1 from 0.773 to 0.807.
-- RAG raised lexical overlap further (ROUGE-L 0.263) while BERTScore stayed about the same.
+- QLoRA fine-tuning improved ROUGE-L by ~71% over the base model (0.140 → 0.240-> 0.363) and BERTScore from 0.773 to 0.850.
+- RAG raised lexical overlap further (ROUGE-L 0.363) while BERTScore stayed about the same.
 - Limitations: the evaluation set is small (n = 50), and manual review shows the 1.5B model can still state
   incorrect medical facts (e.g. inheritance patterns) even with retrieved context. Larger models, a
   stricter grounding prompt, and faithfulness evaluation are natural next steps.
