@@ -49,7 +49,8 @@ _RESOURCE_ONLY = re.compile(
 _BOILERPLATE_SENTENCE = re.compile(
     r"human phenotype ontology|medlineplus medical dictionary|table below includes how often|"
     r"orphanet|frequency of a sign or symptom|frequency may also be listed|\bfraction\b|25/25|"
-    r"no information on frequency|may be rare or common|based on a specific study", re.I)
+    r"no information on frequency|may be rare or common|based on a specific study|"
+    r"watch the video|to enlarge the video|to reduce the video|click the brackets|press the escape", re.I)
 
 # Table headers that survive HTML-to-text conversion.
 _TABLE_HEADERS = re.compile(r"\bsigns and symptoms\s+(?=approximate number)|approximate number of patients \(when available\)", re.I)
