@@ -1,9 +1,5 @@
 # src/inference.py
-"""Model loading, retrieval and generation for the MedAI app.
-
-Uses the SAME prompt format the model was fine-tuned on (Qwen chat template + MedAI system prompt),
-and the SAME retrieval code as training/evaluation (space/rag.py).
-"""
+"""Model loading, hybrid retrieval and generation for the MedAI app."""
 import threading
 
 import torch
@@ -11,21 +7,19 @@ from huggingface_hub import snapshot_download
 from transformers import AutoModelForCausalLM, AutoTokenizer, TextIteratorStreamer
 
 from space import rag
-from .config import ADAPTER_ID, INDEX_REPO, MODEL_ID
+from . import config as C
 
 
+# ---------------------------------------------------------------- loading
 def load_inference_model():
-    """Load the fine-tuned model and its tokenizer."""
+    """Fine-tuned Qwen + tokenizer (bf16 on CPU, fp16 on GPU)."""
     use_gpu = torch.cuda.is_available()
-    dtype = torch.float16 if use_gpu else torch.bfloat16   # bf16 halves CPU memory vs float32
-
-    tokenizer = AutoTokenizer.from_pretrained(ADAPTER_ID or MODEL_ID)
-    model = AutoModelForCausalLM.from_pretrained(MODEL_ID, dtype=dtype, low_cpu_mem_usage=True)
-
-    if ADAPTER_ID:                                   # base model + LoRA adapter -> merge W + BA
+    dtype = torch.float16 if use_gpu else torch.bfloat16
+    tokenizer = AutoTokenizer.from_pretrained(C.ADAPTER_ID or C.MODEL_ID)
+    model = AutoModelForCausalLM.from_pretrained(C.MODEL_ID, dtype=dtype, low_cpu_mem_usage=True)
+    if C.ADAPTER_ID:
         from peft import PeftModel
-        model = PeftModel.from_pretrained(model, ADAPTER_ID).merge_and_unload()
-
+        model = PeftModel.from_pretrained(model, C.ADAPTER_ID).merge_and_unload()
     if use_gpu:
         model.to("cuda")
     model.eval()
@@ -33,35 +27,48 @@ def load_inference_model():
 
 
 def load_retriever():
-    """Download the prebuilt FAISS index from the Hugging Face Hub and load it."""
-    index_dir = snapshot_download(INDEX_REPO, repo_type="dataset")
-    return rag.Retriever(index_dir, embedder=rag.load_embedder(device="cpu"))
+    """Download the index from the Hub and build the hybrid (FAISS + BM25 + re-ranker) retriever."""
+    index_dir = snapshot_download(C.INDEX_REPO, repo_type="dataset")
+    reranker = rag.load_reranker(device="cpu") if C.USE_RERANKER else None
+    return rag.HybridRetriever(index_dir, embedder=rag.load_embedder(device="cpu"), reranker=reranker)
 
 
-def build_prompt(question, retriever=None, top_k=3, history=None):
-    """Retrieve context (optional) and build chat messages. Returns (messages, sources)."""
-    contexts = retriever.search(question, k=top_k) if retriever is not None else []
-    messages = rag.build_messages(question, contexts, history)
-    sources = [f"{c['source_question']} (similarity {c['score']:.2f})" for c in contexts]
-    return messages, sources
+# ---------------------------------------------------------------- retrieval
+def retrieval_query(question, previous_question=None):
+    """Short follow-ups ("what about treatment?") are searched together with the previous question."""
+    if previous_question and len(question.split()) <= 5:
+        return f"{previous_question} {question}"
+    return question
 
 
-def stream_response(model, tokenizer, messages, max_new_tokens=200, temperature=0.2):
+def retrieve(retriever, query, top_k=C.TOP_K):
+    return retriever.search(query, k=top_k, candidates=C.CANDIDATES, min_dense=C.MIN_DENSE,
+                            min_rerank=C.MIN_RERANK, max_per_source=C.MAX_PER_SOURCE)
+
+
+# ---------------------------------------------------------------- generation
+def stream_response(model, tokenizer, messages, max_new_tokens=C.MAX_NEW_TOKENS, temperature=C.TEMPERATURE):
     """Yield the answer piece by piece (for st.write_stream)."""
     text = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     inputs = tokenizer(text, return_tensors="pt").to(model.device)
     streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True, timeout=600)
-    kwargs = dict(**inputs, streamer=streamer, max_new_tokens=int(max_new_tokens), repetition_penalty=1.05)
+    kwargs = dict(**inputs, streamer=streamer, max_new_tokens=int(max_new_tokens),
+                  repetition_penalty=C.REPETITION_PENALTY, no_repeat_ngram_size=C.NO_REPEAT_NGRAM,
+                  pad_token_id=tokenizer.pad_token_id)
     if temperature > 0:
-        kwargs.update(do_sample=True, temperature=float(temperature), top_p=0.9)
+        kwargs.update(do_sample=True, temperature=float(temperature), top_p=C.TOP_P)
     else:
         kwargs.update(do_sample=False)
     threading.Thread(target=model.generate, kwargs=kwargs, daemon=True).start()
     yield from streamer
 
 
-def generate_response(model, tokenizer, question, retriever=None, top_k=3, max_new_tokens=200, temperature=0.2):
-    """Non-streaming helper: returns (answer, sources)."""
-    messages, sources = build_prompt(question, retriever, top_k)
+def answer_question(model, tokenizer, retriever, question, previous_question=None, previous_answer=None,
+                    use_rag=True, top_k=C.TOP_K, max_new_tokens=C.MAX_NEW_TOKENS, temperature=C.TEMPERATURE):
+    """Non-streaming helper (scripts / tests). Returns (answer, contexts, used_fallback)."""
+    contexts = retrieve(retriever, retrieval_query(question, previous_question), top_k) if use_rag else []
+    messages = rag.build_messages(question, contexts)                 # single turn, as in training
     answer = "".join(stream_response(model, tokenizer, messages, max_new_tokens, temperature)).strip()
-    return answer, sources
+    if contexts and rag.is_generic_answer(answer, previous_answer):
+        return rag.extractive_answer(contexts), contexts, True
+    return answer, contexts, False
